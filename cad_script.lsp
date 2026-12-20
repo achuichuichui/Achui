@@ -13,6 +13,51 @@
 ;;;   3. Linear dimensions for len and wid
 ;;;   4. Text label showing len x wid x hgt
 ;;;   All geometry and annotations follow the entered values.
+;;;
+;;; Robust state handling (T2):
+;;;   Saves/restores CLAYER, DIMTXT, DIMASZ, DIMEXO, DIMEXE and CMDECHO,
+;;;   including when an error occurs or the user cancels with Esc (*error*).
+
+(setq *bo-saved-vars* nil)
+(setq *bo-prev-error* nil)
+
+(defun bo-restore-settings ()
+  (if *bo-saved-vars*
+    (progn
+      (foreach pair *bo-saved-vars*
+        (if (cdr pair)
+          (setvar (car pair) (cdr pair))
+        )
+      )
+      (setq *bo-saved-vars* nil)
+    )
+  )
+)
+
+(defun bo-restore-error-handler ()
+  (if (eq *error* bo-error-handler)
+    (progn
+      (setq *error* *bo-prev-error*)
+      (setq *bo-prev-error* nil)
+    )
+  )
+)
+
+(defun bo-error-handler (msg)
+  (if (eq *error* bo-error-handler)
+    (progn
+      (bo-restore-settings)
+      (bo-restore-error-handler)
+    )
+  )
+  (if *error*
+    (*error* msg)
+    (progn
+      (princ (strcat "\nError: " msg))
+      (princ)
+    )
+  )
+)
 
 (defun C:BUILDING-OUTLINE
   ( / len wid hgt fmt)
@@ -27,6 +72,7 @@
   )
 
   ;; 1. Prompt for dimensions. Pressing Enter (nil) uses the default.
+  ;;    Nothing has been changed yet, so Esc here needs no cleanup.
   (setq len (getreal "\nLength <20>: "))
   (if (null len) (setq len 20.0))
   (setq wid (getreal "\nWidth <10>: "))
@@ -39,6 +85,19 @@
   (if (or (<= len 0.0) (<= wid 0.0) (<= hgt 0.0))
     (princ "\nInvalid input: length, width and height must be positive. Nothing drawn.")
     (progn
+      ;; T2: Save current system variables before changing them
+      (setq *bo-saved-vars*
+        (mapcar '(lambda (name) (cons name (getvar name)))
+          '("CLAYER" "DIMTXT" "DIMASZ" "DIMEXO" "DIMEXE" "CMDECHO")
+        )
+      )
+      ;; T2: Install error handler so Esc or any error restores settings
+      (setq *bo-prev-error* *error*)
+      (setq *error* bo-error-handler)
+
+      ;; T2: Suppress command echo noise during the command
+      (setvar "CMDECHO" 0)
+
       ;; 3. Ensure layer exists and set it current
       (if (not (tblsearch "LAYER" "BUILDING-OUTLINE"))
         (command "_.-LAYER" "_NEW" "BUILDING-OUTLINE" "")
@@ -78,6 +137,10 @@
 
       ;; 9. Zoom to extents
       (command "_.ZOOM" "_E")
+
+      ;; T2: Restore system variables and previous error handler
+      (bo-restore-settings)
+      (bo-restore-error-handler)
 
       (princ
         (strcat "\nBuilding outline drawn (" (fmt len) " x " (fmt wid) " x " (fmt hgt) " m).")
