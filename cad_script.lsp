@@ -12,7 +12,65 @@
 ;;;   3. Linear dimensions: 20 m and 10 m
 ;;;   4. Text label (height 5 m shown as text only in plan view)
 
+;;; T2: Robust state handling
+;;;   Saves/restores CLAYER, DIMTXT, DIMASZ, DIMEXO, DIMEXE and CMDECHO,
+;;;   including when an error occurs or the user cancels with Esc (*error*).
+
+(setq *bo-saved-vars* nil)
+(setq *bo-prev-error* nil)
+
+(defun bo-restore-settings ()
+  (if *bo-saved-vars*
+    (progn
+      (foreach pair *bo-saved-vars*
+        (if (cdr pair)
+          (setvar (car pair) (cdr pair))
+        )
+      )
+      (setq *bo-saved-vars* nil)
+    )
+  )
+)
+
+(defun bo-restore-error-handler ()
+  (if (eq *error* bo-error-handler)
+    (progn
+      (setq *error* *bo-prev-error*)
+      (setq *bo-prev-error* nil)
+    )
+  )
+)
+
+(defun bo-error-handler (msg)
+  (if (eq *error* bo-error-handler)
+    (progn
+      (bo-restore-settings)
+      (bo-restore-error-handler)
+    )
+  )
+  (if *error*
+    (*error* msg)
+    (progn
+      (princ (strcat "\nError: " msg))
+      (princ)
+    )
+  )
+)
+
 (defun C:BUILDING-OUTLINE ( / )
+  ;; T2: Save current system variables before changing them
+  (setq *bo-saved-vars*
+    (mapcar '(lambda (name) (cons name (getvar name)))
+      '("CLAYER" "DIMTXT" "DIMASZ" "DIMEXO" "DIMEXE" "CMDECHO")
+    )
+  )
+  ;; T2: Install error handler so Esc or any error restores settings
+  (setq *bo-prev-error* *error*)
+  (setq *error* bo-error-handler)
+
+  ;; T2: Suppress command echo noise during the command
+  (setvar "CMDECHO" 0)
+
   ;; 1. Ensure layer exists and set it current
   (if (not (tblsearch "LAYER" "BUILDING-OUTLINE"))
     (command "_.-LAYER" "_NEW" "BUILDING-OUTLINE" "")
@@ -39,6 +97,10 @@
 
   ;; 7. Zoom to extents
   (command "_.ZOOM" "_E")
+
+  ;; T2: Restore system variables and previous error handler
+  (bo-restore-settings)
+  (bo-restore-error-handler)
 
   (princ "\nBuilding outline drawn (20 x 10 x 5 m).")
   (princ)
